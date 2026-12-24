@@ -7,6 +7,9 @@ pipeline {
     skipDefaultCheckout()
     buildDiscarder(logRotator(numToKeepStr: '20'))
   }
+parameters {
+  choice(name: 'SECURITY_GATE', choices: ['enforce', 'audit'], description: 'Security Quality Gate mode')
+}
   triggers { pollSCM('H/2 * * * *') }
   environment {
     IMAGE  = "campus-notes:ci-${env.BUILD_NUMBER}"
@@ -58,6 +61,50 @@ pipeline {
         }
       }
     }
+stage('SAST') {
+  agent {
+    docker {
+      image 'semgrep/semgrep:1.183.0'
+      args '--entrypoint='
+      reuseNode true
+    }
+  }
+  environment {
+    HOME = "${WORKSPACE}/.ci-home"
+    SEMGREP_SEND_METRICS = 'off'
+  }
+  steps {
+    sh '''
+      mkdir -p "$HOME"
+      semgrep scan --metrics=off \
+        --config .semgrep/rules.yml --config .semgrep/lab-extra.yml \
+        --json-output=semgrep-report.json src
+    '''
+  }
+  post {
+    always { archiveArtifacts artifacts: 'semgrep-report.json', allowEmptyArchive: true }
+  }
+}
+stage('Security Quality Gate') {
+  agent {
+    docker {
+      image 'node:24-slim'
+      reuseNode true
+    }
+  }
+  steps {
+    script {
+      def rc = sh(script: 'node ci/sast-gate.js semgrep-report.json', returnStatus: true)
+      if (rc != 0) {
+        if (params.SECURITY_GATE == 'audit') {
+          unstable("Security Quality Gate failed (exit ${rc}) - accepted in audit mode")
+        } else {
+          error("Security Quality Gate failed (exit ${rc}): campus-notes does not meet the minimum security standard")
+        }
+      }
+    }
+  }
+}
     stage('Build image') {
       steps {
         sh 'docker build --pull -t "$IMAGE" .'

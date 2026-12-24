@@ -1,0 +1,57 @@
+rules:
+  - id: jwt-hardcoded-signing-secret
+    languages: [javascript]
+    severity: ERROR
+    message: 'JWT secret is a string literal in the code (CWE-798). Read it from the environment and fail closed if unset.'
+    pattern-either:
+      - pattern: $JWT.sign($PAYLOAD, "...", ...)
+      - pattern: $JWT.verify($TOKEN, "...", ...)
+  - id: jwt-verify-without-algorithms
+    languages: [javascript]
+    severity: WARNING
+    message: 'jwt.verify() has no algorithms allow-list (CWE-347). Pass { algorithms: [''HS256''] }.'
+    pattern-either:
+      - pattern: $JWT.verify($TOKEN, $KEY)
+      - patterns:
+          - pattern: $JWT.verify($TOKEN, $KEY, {...}, ...)
+          - pattern-not: '$JWT.verify($TOKEN, $KEY, {..., algorithms: $ALGS, ...}, ...)'
+  - id: jwt-none-algorithm
+    languages: [javascript]
+    severity: ERROR
+    message: 'The "none" JWT algorithm disables signature checking (CWE-347).'
+    pattern-either:
+      - pattern: '$JWT.sign($P, $K, {..., algorithm: "none", ...})'
+      - pattern: '$JWT.verify($T, $K, {..., algorithms: [..., "none", ...], ...}, ...)'
+  - id: cookie-missing-httponly
+    languages: [javascript]
+    severity: WARNING
+    message: 'Cookie set without httpOnly true (CWE-1004); any XSS can read the session token.'
+    pattern-either:
+      - pattern: $RES.cookie($NAME, $VALUE)
+      - patterns:
+          - pattern: $RES.cookie($NAME, $VALUE, {...})
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., httpOnly: true, ...})'
+  - id: cookie-missing-secure
+    languages: [javascript]
+    severity: WARNING
+    message: 'Cookie set without secure true (CWE-614); the token can be sent over plain HTTP.'
+    pattern-either:
+      - pattern: $RES.cookie($NAME, $VALUE)
+      - patterns:
+          - pattern: $RES.cookie($NAME, $VALUE, {...})
+          - pattern-not: '$RES.cookie($NAME, $VALUE, {..., secure: true, ...})'
+  - id: admin-route-without-middleware
+    languages: [javascript]
+    severity: ERROR
+    message: 'Administrative route has no authentication/authorisation middleware (CWE-285, broken access control).'
+    patterns:
+      - pattern-either:
+          - pattern: '$APP.$METHOD($PATH, ($REQ, $RES) => { ... })'
+          - pattern: '$APP.$METHOD($PATH, async ($REQ, $RES) => { ... })'
+          - pattern: '$APP.$METHOD($PATH, function ($REQ, $RES) { ... })'
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(get|post|put|patch|delete|all)$
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: .*/admin.*
