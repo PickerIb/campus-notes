@@ -1,4 +1,4 @@
-// Jenkinsfile: declarative CI pipeline for the campus-notes web application (Activity 13)
+// Jenkinsfile: declarative CI pipeline for the campus-notes web application (Activity 14)
 pipeline {
   agent any
   options {
@@ -12,6 +12,7 @@ pipeline {
     IMAGE  = "campus-notes:ci-${env.BUILD_NUMBER}"
     CI_NET = "cn-ci-${env.BUILD_NUMBER}"
     APP    = "cn-app-${env.BUILD_NUMBER}"
+    ARCHIVE_PATH = '/download?file=handbook.txt'
   }
   stages {
     stage('Checkout') {
@@ -36,6 +37,27 @@ pipeline {
         sh 'for f in src/*.js; do node --check "$f"; done'
       }
     }
+    stage('Unit tests') {
+      agent {
+        docker {
+          image 'node:24-slim'
+          reuseNode true
+        }
+      }
+      environment {
+        npm_config_cache = "${WORKSPACE}/.npm"
+      }
+      steps {
+        sh 'mkdir -p reports'
+        sh 'rm -f reports/unit-tests.xml'
+        sh 'npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=reports/unit-tests.xml'
+      }
+      post {
+        always {
+          junit testResults: 'reports/unit-tests.xml', allowEmptyResults: true
+        }
+      }
+    }
     stage('Build image') {
       steps {
         sh 'docker build --pull -t "$IMAGE" .'
@@ -45,7 +67,9 @@ pipeline {
       steps {
         sh '''
           docker network create --internal "$CI_NET"
+          set +x
           export SESSION_SECRET="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
+          set -x
           docker run -d --name "$APP" --network "$CI_NET" --network-alias campus-notes -e SESSION_SECRET "$IMAGE"
           test -z "$(docker port "$APP")"
           echo "OK: no published ports"
@@ -62,6 +86,16 @@ pipeline {
         sh '''
           docker run --rm --network "$CI_NET" curlimages/curl:8.10.1 \
             -fsS --retry 20 --retry-delay 1 --retry-all-errors http://campus-notes:3000/health
+        '''
+      }
+    }
+    stage('Integration tests') {
+      steps {
+        sh '''
+          docker run --rm -i --network "$CI_NET" \
+            -e BASE_URL=http://campus-notes:3000 \
+            -e ARCHIVE_PATH \
+            node:24-slim node --test-reporter=spec - < integration/endpoints.it.js
         '''
       }
     }
