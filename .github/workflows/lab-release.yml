@@ -44,7 +44,7 @@ jobs:
             -e SESSION_SECRET=release-check -e LAB_ONLY_ACK campus-notes:lab-only
           docker run --rm --network "$LAB_NETWORK" curlimages/curl:8.10.1 \
             -fsS --retry 20 --retry-delay 1 --retry-all-errors http://campus-notes:3000/health
-          docker run --rm -i --network "$LAB_NETWORK" -e BASE_URL=http://campus-notes:3000 node:24-slim \
+          docker run --rm -i --network "$LAB_NETWORK" -e BASE_URL=http://campus-notes:3000 -e ARCHIVE_PATH='/download?file=handbook.txt' node:24-slim \
             node --test-reporter=spec - < integration/endpoints.it.js
           if docker run --rm --network none campus-notes:lab-only; then
             echo "lab-guard did NOT refuse to start"; exit 1
