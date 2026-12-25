@@ -1,0 +1,22 @@
+ARG BASE=campus-notes:base
+FROM ${BASE}
+
+ARG LAB_NETWORK=campus-lab
+ARG LAB_SUBNET=10.10.0.0/24
+ARG VERSION=dev
+ARG REVISION=unknown
+
+ENV CAMPUS_NOTES_LAB_ONLY=true \
+    LAB_NETWORK=${LAB_NETWORK} \
+    LAB_SUBNET=${LAB_SUBNET}
+
+LABEL org.opencontainers.image.title="campus-notes" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}" \
+      org.opencontainers.image.description="DELIBERATELY VULNERABLE teaching application - isolated lab networks only" \
+      lab.campus-notes.vulnerable="true" \
+      lab.campus-notes.network="${LAB_NETWORK}"
+
+WORKDIR /app
+COPY release/lab-guard.js /app/lab-guard.js
+CMD ["lab-guard.js"]
