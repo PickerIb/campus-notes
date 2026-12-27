@@ -7,16 +7,25 @@ pipeline {
     skipDefaultCheckout()
     buildDiscarder(logRotator(numToKeepStr: '20'))
   }
-parameters {
-  choice(name: 'SECURITY_GATE', choices: ['enforce', 'audit'], description: 'Security Quality Gate mode')
-}
+  parameters {
+    choice(name: 'SECURITY_GATE', choices: ['enforce', 'audit'], description: 'Security Quality Gate mode')
+
+    booleanParam(name: 'DEPLOY', defaultValue: false, description: 'Push the tested image and deploy it to the lab host')
+
+    string(name: 'RISK_ACCEPTANCE', defaultValue: '', description: 'Lab risk acceptance reference (required in audit mode)')
+  }
   triggers { pollSCM('H/2 * * * *') }
   environment {
     IMAGE  = "campus-notes:ci-${env.BUILD_NUMBER}"
     CI_NET = "cn-ci-${env.BUILD_NUMBER}"
     APP    = "cn-app-${env.BUILD_NUMBER}"
     ARCHIVE_PATH = '/download?file=handbook.txt'
+
+    RELEASE = "docker.io/picker1974/campus-notes:ci-${env.BUILD_NUMBER}"
+    DEPLOY_HOST = '192.168.56.101'
+    DEPLOY_USER = 'deploy'
   }
+
   stages {
     stage('Checkout') {
       steps {
@@ -146,6 +155,94 @@ stage('Security Quality Gate') {
         '''
       }
     }
+
+    stage('Push image') {
+      when { expression { params.DEPLOY } }
+      steps {
+        script {
+          if (params.SECURITY_GATE == 'audit' &&
+              !params.RISK_ACCEPTANCE?.trim()) {
+            error('Deploying in audit mode requires RISK_ACCEPTANCE')
+          }
+
+          currentBuild.description = "release ${env.RELEASE} ${params.RISK_ACCEPTANCE ?: ''}".trim()
+        }
+
+        withCredentials([usernamePassword(
+          credentialsId: 'registry-26RP00962',
+          usernameVariable: 'REG_USER',
+          passwordVariable: 'REG_PASS'
+        )]) {
+          sh '''
+            set +x
+            set -eu
+
+            export DOCKER_CONFIG="$(mktemp -d)"
+            trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+
+            echo "$REG_PASS" | docker login "${RELEASE%%/*}" -u "$REG_USER" --password-stdin
+
+            docker tag "$IMAGE" "$RELEASE"
+            docker push "$RELEASE"
+            docker logout "${RELEASE%%/*}"
+          '''
+        }
+      }
+    }
+
+    stage('Deploy') {
+      when { expression { params.DEPLOY } }
+      steps {
+        sshagent(credentials: ['deploy-ssh-26RP00962']) {
+          withCredentials([
+            string(
+              credentialsId: 'session-secret-26RP00962',
+              variable: 'SESSION_SECRET'
+            ),
+            file(
+              credentialsId: 'deploy-known-hosts-26RP00962',
+              variable: 'KNOWN_HOSTS'
+            )
+          ]) {
+            sh '''
+              set +x
+              set -eu
+
+              scp -o "UserKnownHostsFile=$KNOWN_HOSTS" \
+                  -o StrictHostKeyChecking=yes \
+                  -o BatchMode=yes \
+                  deploy/deploy.sh \
+                  "$DEPLOY_USER@$DEPLOY_HOST:/opt/campus-notes/deploy.sh"
+
+              printf '%s\\n' "$SESSION_SECRET" | \
+              ssh -o "UserKnownHostsFile=$KNOWN_HOSTS" \
+                  -o StrictHostKeyChecking=yes \
+                  -o BatchMode=yes \
+                  "$DEPLOY_USER@$DEPLOY_HOST" \
+                  "bash /opt/campus-notes/deploy.sh '$RELEASE' '$DEPLOY_HOST'"
+            '''
+          }
+        }
+      }
+    }
+
+    stage('Verify deployment') {
+      when { expression { params.DEPLOY } }
+      steps {
+        sh '''
+          docker run --rm curlimages/curl:8.10.1 \
+            -fsS --retry 10 --retry-delay 2 --retry-all-errors \
+            "http://$DEPLOY_HOST:3000/health"
+
+          docker run --rm curlimages/curl:8.10.1 \
+            -fsSL -o /dev/null \
+            -w 'front page HTTP %{http_code}\\n' \
+            "http://$DEPLOY_HOST:3000/"
+        '''
+      }
+    }
+
+
   }
   post {
     always {
@@ -153,6 +250,7 @@ stage('Security Quality Gate') {
         docker rm -f "$APP" >/dev/null 2>&1 || true
         docker network rm "$CI_NET" >/dev/null 2>&1 || true
         docker image rm "$IMAGE" >/dev/null 2>&1 || true
+        docker image rm "$RELEASE" >/dev/null 2>&1 || true
       '''
     }
     failure {
