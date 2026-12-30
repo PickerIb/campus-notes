@@ -1,0 +1,16 @@
+replicaCount: 2
+
+image:
+  repository: docker.io/picker1974/campus-notes
+  tag: v1.0.0
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 3000
+
+secretName: campus-notes-secret
+
+resources:
+  requests: { cpu: 50m, memory: 96Mi }
+  limits: { cpu: 300m, memory: 256Mi }
