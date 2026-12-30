@@ -1,0 +1,66 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: campus-notes
+  labels:
+    app: campus-notes
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: campus-notes
+  template:
+    metadata:
+      labels:
+        app: campus-notes
+    spec:
+      imagePullSecrets:
+        - name: dockerhub-secret
+      containers:
+        - name: campus-notes
+          image: docker.io/picker1974/campus-notes:v1.0.0
+          ports:
+            - containerPort: 3000
+          env:
+            - name: ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: campus-notes-admin
+                  key: ADMIN_USERNAME
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: campus-notes-admin
+                  key: ADMIN_PASSWORD
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: campus-notes-secret
+                  key: session-secret
+            - name: DB_PATH
+              value: /data/campus-notes.db
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          volumeMounts:
+            - name: notes-data
+              mountPath: /data
+      volumes:
+        - name: notes-data
+          emptyDir: {}
